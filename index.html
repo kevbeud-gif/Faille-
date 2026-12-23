@@ -1042,15 +1042,36 @@ function tagBlocked(p, n, w, h) {
   }
   return null;
 }
+// colle le tag contre la vraie surface derrière lui, et vérifie qu'il repose à plat sur toute sa taille
+function rayBoxT(o, d, b) { let t0 = -1e9, t1 = 1e9; for (const ax of ['x', 'y', 'z']) { if (Math.abs(d[ax]) < 1e-9) { if (o[ax] < b.min[ax] || o[ax] > b.max[ax]) return null; continue; } let a = (b.min[ax] - o[ax]) / d[ax], c = (b.max[ax] - o[ax]) / d[ax]; if (a > c) { const t = a; a = c; c = t; } t0 = Math.max(t0, a); t1 = Math.min(t1, c); } return t1 >= Math.max(t0, 0) ? Math.max(t0, 0) : null; }
+function surfDepth(pt, n) { const o = pt.clone().addScaledVector(n, .6), d = n.clone().negate(); let best = null; for (const b of K.boxes) { const t = rayBoxT(o, d, b); if (t != null && (best == null || t < best)) best = t; } return best == null ? null : best - .6; }
+function tagFlat(gf, w, h) {
+  const n = gf.n, lat = Math.abs(n.y) > .5 ? new V3(1, 0, 0) : new V3(-n.z, 0, n.x).normalize(), up = Math.abs(n.y) > .5 ? new V3(0, 0, 1) : new V3(0, 1, 0);
+  const c = surfDepth(gf.p, n); if (c == null) return false;
+  for (const [a, v] of [[-.42, -.32], [.42, -.32], [-.42, .32], [.42, .32], [0, .32], [0, -.32]]) {
+    const d = surfDepth(gf.p.clone().addScaledVector(lat, a * w).addScaledVector(up, v * h), n); if (d == null || Math.abs(d - c) > .015) return false;
+  }
+  gf.p.addScaledVector(n, -c + .004); return true; // 4 mm devant la surface : collé
+}
+function snapTag(gf) {
+  const s0 = gf.o.size || 1, n = gf.n, lat = Math.abs(n.y) > .5 ? new V3(1, 0, 0) : new V3(-n.z, 0, n.x).normalize();
+  const base = gf.p.clone();
+  for (const sc of [1, .8, .65]) for (const [du, dv] of [[0, 0], [.6, 0], [-.6, 0], [0, .5], [0, -.4], [1.2, 0], [-1.2, 0], [.6, .5], [-.6, .5]]) {
+    gf.p.copy(base).addScaledVector(lat, du); if (Math.abs(n.y) < .5) gf.p.y += dv;
+    const s = s0 * sc; if (tagFlat(gf, 2.4 * s, 1.2 * s)) { gf.o.size = s; return true; }
+  }
+  gf.p.copy(base); const c = surfDepth(gf.p, n); if (c != null) gf.p.addScaledVector(n, -c + .004); return true;
+}
 function clearTag(gf) {
-  if (Math.abs(gf.n.y) > .5) return true;
+  if (Math.abs(gf.n.y) > .5) return snapTag(gf);
   const s = gf.o.size || 1, w = 2.4 * s, h = 1.2 * s;
   for (let k = 0; k < 4; k++) {
-    const b = tagBlocked(gf.p, gf.n, w, h); if (!b) return true;
+    const b = tagBlocked(gf.p, gf.n, w, h); if (!b) return snapTag(gf);
     gf.p.y = b.max.y + h * .55 + .1;
     if (K.ceilY && gf.p.y + h * .5 > K.ceilY - .1) return false;
   }
-  return !tagBlocked(gf.p, gf.n, w, h);
+  if (tagBlocked(gf.p, gf.n, w, h)) return false;
+  return snapTag(gf);
 }
 function graffitiAt(p, n, text, o = {}) { K.graf.push({ p, n, text, o }); }
 function capsule(x, z, label, state, yaw = 0) { K.capsules.push({ p: new V3(x, 0, z), label, state, yaw }); }
@@ -1324,7 +1345,7 @@ const LEVELS = [
       B(1, 7.94, 7, 13, 8, 10.8, 'w'); livePanel('e', 18.4, 21.8, 4.2, 7.95, 5, 2.4, 0);
       field('z', 3, 0, 14, 0, 8, 'flip');
       exitAlcove('n', 6, 8, 5);
-      graffitiAt(new V3(7, 7.96, 5.6), new V3(0, -1, 0), 'JE N\'ARRIVE PLUS\nÀ REDESCENDRE.\n— 265', { size: 1.05, color: '#c42018' }); // loin du champ : on peut le lire sans y retomber
+      graffiti('w', 5.4, 6.2, 'JE N\'ARRIVE PLUS\nÀ REDESCENDRE.\n— 265', { size: 1, color: '#c42018', rot: Math.PI }); // sur le mur, à hauteur des yeux tête en bas, écrit à l'endroit pour qui est tête en bas
       K.ceilY = 8; spawn(7, 0, 1.5, Math.PI);
     } },
   { name: 'MIROIR', icons: ['mirror', 'carry', 'portal'],
