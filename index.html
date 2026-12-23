@@ -2864,38 +2864,60 @@ function absorbVector() {
 // la coquille vide de VECTOR (plus personne ne la tient en l'air) et sa lumière qui file dans le pistolet
 function shellFall() {
   if (!VEC.g) return;
-  const sh = VEC.g.clone(true); const dark = new THREE.MeshStandardMaterial({ color: 0x1a2228, roughness: .45, metalness: .6 });
-  sh.traverse(o => { if (o.isMesh) { o.material = dark; o.castShadow = true; } if (o.isLight) o.intensity = 0; });
-  sh.position.copy(VEC.g.position); sh.quaternion.copy(VEC.g.quaternion); levelGroup.add(sh);
-  // le sol sous elle
+  const sh = VEC.g.clone(true); const mats = [];
+  sh.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); o.castShadow = true; mats.push(o.material); } if (o.isLight) o.parent && o.parent.remove(o); });
+  sh.position.copy(VEC.g.position); sh.quaternion.copy(VEC.g.quaternion); sh.scale.copy(VEC.g.scale); levelGroup.add(sh);
   let top = -1e9; const P = sh.position;
   for (const b of K.boxes) if (P.x > b.min.x && P.x < b.max.x && P.z > b.min.z && P.z < b.max.z && b.max.y <= P.y + .01 && b.max.y > top) top = b.max.y;
   const floorY = top > -1e8 ? top + .14 : P.y - 1.5;
-  const orb = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), color: 0x7fd8ff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
-  orb.scale.setScalar(.55); orb.position.copy(sh.position); levelGroup.add(orb);
-  const ol = new THREE.PointLight(0x5fc8ff, 6, 5, 2); orb.add(ol);
-  G.shell = { m: sh, vy: 0, floorY, t: 0, spin: new V3(Math.random() - .5, Math.random() - .5, Math.random() - .5).multiplyScalar(3), orb, from: sh.position.clone(), bounced: 0 };
+  // la lumière qui sort de son corps
+  const orb = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), color: 0x9fe4ff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+  orb.scale.setScalar(.2); orb.position.copy(sh.position); levelGroup.add(orb);
+  const ol = new THREE.PointLight(0x5fc8ff, 8, 6, 2); orb.add(ol);
+  // une traînée de lumière entre son corps et la boule
+  const N = 24, tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+  const trail = new THREE.Points(tg, new THREE.PointsMaterial({ map: glowTex(), color: 0x7fd8ff, size: .12, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+  trail.frustumCulled = false; levelGroup.add(trail);
+  G.shell = { m: sh, mats, vy: 0, floorY, t: 0, spin: new V3(Math.random() - .5, 0, Math.random() - .5).multiplyScalar(2.5), orb, trail, from: sh.position.clone(), bounced: 0, hand: G.grabHand };
   VEC.show = 0; VEC.g.visible = false;
 }
 function isChildOf(o, p) { while (o) { if (o === p) return true; o = o.parent; } return false; }
 let GLOW_TEX = null;
 function glowTex() { if (GLOW_TEX) return GLOW_TEX; const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'); const r = g.createRadialGradient(64, 64, 0, 64, 64, 64); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(.3, 'rgba(120,210,255,.8)'); r.addColorStop(1, 'rgba(39,183,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 128, 128); GLOW_TEX = new THREE.CanvasTexture(c); return GLOW_TEX; }
+function shellGun() {
+  const S = G.shell;
+  if (G.vr) { const c = S.hand && S.hand.userData && S.hand.userData.gun ? S.hand : ctrls.find(c => c.userData.gun && c.userData.src) || ctrls[0]; if (c.userData.gun) return muzzleWorld(c.userData.gun); }
+  return muzzleWorld(gun);
+}
 function updateShell(dt) {
   const S = G.shell; if (!S) return;
   if (!S.m.parent) { G.shell = null; return; }
   S.t += dt;
-  // la coquille s'éteint puis tombe
-  if (S.t > .25) {
+  const LEAVE = .5, TRAVEL = 1.6;           // la lumière se détache (0,5 s), puis voyage jusqu'au pistolet (1,6 s)
+  // son corps garde sa forme mais s'éteint à mesure que la lumière la quitte
+  const dim = clamp((S.t - .2) / (LEAVE + TRAVEL * .6), 0, 1);
+  for (const m of S.mats) if (m.emissiveIntensity !== undefined) { if (m._e0 === undefined) m._e0 = m.emissiveIntensity; m.emissiveIntensity = m._e0 * (1 - dim) * (1 - dim); }
+  if (S.t < LEAVE) S.m.position.y = S.from.y + Math.sin(S.t * 40) * .01 * (S.t / LEAVE); // elle tremble
+  // plus personne pour la tenir en l'air : elle tombe
+  if (S.t > LEAVE + .3) {
     S.vy -= 9.8 * dt; S.m.position.y += S.vy * dt; S.m.rotation.x += S.spin.x * dt; S.m.rotation.z += S.spin.z * dt;
-    if (S.m.position.y < S.floorY) { S.m.position.y = S.floorY; if (S.vy < -1.2 && S.bounced < 2) { S.vy *= -.3; S.bounced++; SFX.thud && SFX.thud(); } else { S.vy = 0; S.spin.multiplyScalar(.9); } }
+    if (S.m.position.y < S.floorY) { S.m.position.y = S.floorY; if (S.vy < -1.2 && S.bounced < 2) { S.vy *= -.3; S.bounced++; SFX.thud && SFX.thud(); } else { S.vy = 0; S.spin.multiplyScalar(.85); } }
   }
-  // la lumière file vers le canon du pistolet
   if (S.orb) {
-    const k = Math.min(1, S.t / 1.1), e = k * k * (3 - 2 * k);
-    const to = muzzleWorld(G.vr && ctrls[G.ending && G.ending.held && G.ending.held !== 'view' ? ctrls.indexOf(G.ending.held) : 0] && ctrls[0].userData.gun ? ctrls[0].userData.gun : gun);
-    S.orb.position.lerpVectors(S.from, to, e); S.orb.position.y += Math.sin(e * Math.PI) * .5;
-    S.orb.scale.setScalar(.55 * (1 - e * .7));
-    if (k >= 1) { levelGroup.remove(S.orb); S.orb = null; G.absorbFx = 1; }
+    const to = shellGun();
+    let pos;
+    if (S.t < LEAVE) { const k = S.t / LEAVE; pos = S.from.clone(); S.orb.scale.setScalar(.2 + .45 * k); }
+    else {
+      const k = Math.min(1, (S.t - LEAVE) / TRAVEL), e = k * k * (3 - 2 * k);
+      pos = new V3().lerpVectors(S.from, to, e); pos.y += Math.sin(e * Math.PI) * .45;
+      S.orb.scale.setScalar(.65 * (1 - e * .75));
+      if (k >= 1) { levelGroup.remove(S.orb); levelGroup.remove(S.trail); S.trail.geometry.dispose(); S.orb = null; G.absorbFx = 1; SFX.warp(); return; }
+    }
+    S.orb.position.copy(pos);
+    // traînée : de son corps (qui tombe) jusqu'à la lumière
+    const a = S.trail.geometry.attributes.position, src = S.m.position;
+    for (let i = 0; i < a.count; i++) { const f = i / (a.count - 1); a.setXYZ(i, src.x + (pos.x - src.x) * f + (Math.random() - .5) * .04, src.y + (pos.y - src.y) * f + (Math.random() - .5) * .04, src.z + (pos.z - src.z) * f + (Math.random() - .5) * .04); }
+    a.needsUpdate = true; S.trail.material.opacity = .9 * (1 - Math.max(0, S.t - LEAVE) / TRAVEL * .6);
   }
 }
 // pictogramme : une main (ou une manette) qui se referme sur une petite sphère de lumière
@@ -2920,7 +2942,7 @@ function tryGrabVector(hand) {
   if (hand) hand.updateMatrixWorld(true);
   const o = hand ? new V3().setFromMatrixPosition(hand.matrixWorld) : headWorld(new V3());
   if (o.distanceTo(VEC.g.position) > (hand ? .55 : 2.0)) return false;
-  E.held = hand || 'view'; E.heldT = 0; SFX.grab(); return true;
+  SFX.grab(); G.grabHand = hand || null; absorbVector(); return true;
 }
 function holdPoint(t) {
   const h = G.ending && G.ending.held; if (h && h !== 'view') { h.updateMatrixWorld(true); return t.setFromMatrixPosition(h.matrixWorld); }
